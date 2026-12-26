@@ -1,1 +1,155 @@
+name: Android Debug APK
 
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Scan for secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  android:
+    name: Build Android debug APK
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Verify Gradle project files exist
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'settings.gradle.kts') -and -not (Test-Path 'settings.gradle')) {
+            throw 'Missing settings.gradle.kts — restore the Android project files before running CI.'
+          }
+          if (-not (Test-Path 'app/build.gradle.kts') -and -not (Test-Path 'app/build.gradle')) {
+            throw 'Missing app/build.gradle.kts — restore the Android project files before running CI.'
+          }
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Locate preinstalled Android SDK
+        shell: pwsh
+        run: |
+          $candidates = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, 'C:\Android\android-sdk') | Where-Object { $_ -and (Test-Path $_) }
+          if (-not $candidates) { throw 'Android SDK not found on runner' }
+          $sdk = $candidates[0]
+          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using Android SDK: $sdk"
+
+      - name: Install pinned Android SDK components
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          $sdkmanager = Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Recurse -Filter sdkmanager.bat -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $sdkmanager) { throw 'sdkmanager.bat not found in Android SDK cmdline-tools' }
+          1..100 | ForEach-Object { 'y' } | & $sdkmanager.FullName --sdk_root=$sdk --licenses
+          & $sdkmanager.FullName --sdk_root=$sdk "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed with exit code $LASTEXITCODE" }
+
+      - name: Build pinned native OpenVPN engines (ARM64 + ARMv7)
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          $ndk = Join-Path $sdk 'ndk\27.0.12077973'
+          $cmake = Join-Path $sdk 'cmake\3.22.1\bin\cmake.exe'
+          $ninja = Join-Path $sdk 'cmake\3.22.1\bin\ninja.exe'
+          Set-Location third_party
+          ./build-mbedtls-arm64.ps1 -Abi arm64-v8a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-mbedtls arm64-v8a failed with exit code $LASTEXITCODE" }
+          ./build-openvpn3-arm64.ps1 -Abi arm64-v8a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-openvpn3 arm64-v8a failed with exit code $LASTEXITCODE" }
+          ./build-mbedtls-arm64.ps1 -Abi armeabi-v7a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-mbedtls armeabi-v7a failed with exit code $LASTEXITCODE" }
+          ./build-openvpn3-arm64.ps1 -Abi armeabi-v7a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-openvpn3 armeabi-v7a failed with exit code $LASTEXITCODE" }
+
+      - name: Ensure debug keystore exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'debug.keystore')) {
+            keytool -genkeypair -noprompt `
+              -keystore debug.keystore `
+              -storepass android `
+              -alias androiddebugkey `
+              -keypass android `
+              -keyalg RSA `
+              -keysize 2048 `
+              -validity 10000 `
+              -dname "CN=Android Debug,O=Android,C=US"
+            if ($LASTEXITCODE -ne 0) { throw "keytool failed with exit code $LASTEXITCODE" }
+          }
+
+      - name: Run unit tests, lint and build debug APK
+        shell: pwsh
+        run: |
+          ./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --console=plain
+          if ($LASTEXITCODE -ne 0) { throw "Gradle build failed with exit code $LASTEXITCODE" }
+          $apk = 'app/build/outputs/apk/debug/app-debug.apk'
+          if (-not (Test-Path -LiteralPath $apk)) {
+            throw "Expected debug APK was not produced at $apk"
+          }
+          New-Item -ItemType Directory -Force -Path '.build-outputs', 'APK_DOWNLOAD' | Out-Null
+          Copy-Item -LiteralPath $apk -Destination '.build-outputs/app-debug.apk' -Force
+          Copy-Item -LiteralPath $apk -Destination 'APK_DOWNLOAD/app-debug.apk' -Force
+
+      - name: Verify debug APK (> 1 MB)
+        shell: pwsh
+        run: |
+          $source = 'app/build/outputs/apk/debug/app-debug.apk'
+          $minBytes = 1MB
+          if (-not (Test-Path -LiteralPath $source)) {
+            throw "Missing built debug APK at $source"
+          }
+          $sourceSize = (Get-Item -LiteralPath $source).Length
+          if ($sourceSize -le $minBytes) {
+            throw "Built debug APK is too small: $sourceSize bytes (must exceed $minBytes bytes)"
+          }
+          $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+          Write-Host ("Source APK verified: {0} ({1:N0} bytes, SHA256 {2})" -f $source, $sourceSize, $sourceHash)
+          foreach ($copy in '.build-outputs/app-debug.apk', 'APK_DOWNLOAD/app-debug.apk') {
+            if (-not (Test-Path -LiteralPath $copy)) {
+              throw "Missing copied APK at $copy"
+            }
+            $copySize = (Get-Item -LiteralPath $copy).Length
+            if ($copySize -le $minBytes) {
+              throw "Copied APK is too small at ${copy}: $copySize bytes"
+            }
+            if ($copySize -ne $sourceSize) {
+              throw "Size mismatch at $copy ($copySize vs $sourceSize)"
+            }
+            $copyHash = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
+            if ($copyHash -ne $sourceHash) {
+              throw "SHA256 mismatch at $copy ($copyHash vs $sourceHash)"
+            }
+            Write-Host ("Copy verified: {0} ({1:N0} bytes, SHA256 {2})" -f $copy, $copySize, $copyHash)
+          }
+
+      - name: Upload debug APK (workflow artifact only)
+        uses: actions/upload-artifact@v6
+        with:
+          name: black-vpn-debug-apk
+          path: APK_DOWNLOAD/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
