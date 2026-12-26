@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" role="img" aria-label="BLACK VPN Logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a161b"/>
+      <stop offset="100%" stop-color="#050505"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#0891b2"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="26" fill="url(#bg)"/>
+  <rect x="2" y="2" width="104" height="104" rx="24" fill="none" stroke="rgba(6,182,212,0.32)" stroke-width="2"/>
+  <path
+    fill="url(#cyan)"
+    fill-rule="evenodd"
+    d="M54 21L29 31.6V52.8C29 69.5 39.6 84.8 54 89C68.4 84.8 79 69.5 79 52.8V31.6L54 21ZM51.1 38.5H60.8L55.2 52.4H63.4L50 72.8L53.5 57H45.5L51.1 38.5Z"
+  />
+</svg>

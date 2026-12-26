@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local development only (never commit .dev.vars).
+# Required only for private repositories or to raise GitHub API rate limits.
+GITHUB_TOKEN=

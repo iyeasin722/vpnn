@@ -1,0 +1,15 @@
+{
+  "name": "black-vpn-download-site",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Free Cloudflare Workers + Static Assets APK download portal for BLACK VPN",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

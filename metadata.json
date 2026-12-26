@@ -1,0 +1,8 @@
+{
+  "name": "Black VPN",
+  "description": "Open-source VPN client for inspecting, validating, and connecting with locally stored OpenVPN profiles, featuring live traffic charts, speed testing, data usage insights, DNS and privacy controls.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "capabilities": []
+}
